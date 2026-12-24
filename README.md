@@ -1,5 +1,5 @@
 # What is this?
-Got frustrated by the lac of edit function (back when I started working in it there wasn't an edit function anyway) so I made my own post editor for Bluesky. 
+Got frustrated by the lack of edit function on Bluesky (back when I started working in it there wasn't an edit function anyway) so I made my own post editor for Bluesky. 
 
 # What does it do?
 You can edit a post. What is currently supported:
