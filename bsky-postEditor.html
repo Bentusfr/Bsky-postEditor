@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="en" data-bs-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bluesky text editor</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+<style>
+.pre-wrap{white-space:pre-wrap}
+#backdrop{position:absolute;inset:0;overflow-y:scroll;overflow-wrap:break-word;white-space:pre-wrap;color:transparent;pointer-events:none;border-color:transparent}
+#text{position:relative;display:block;overflow-y:scroll;overflow-wrap:break-word;background:transparent}
+#text:focus{background:transparent}
+#backdrop mark{padding:0;color:transparent;border-bottom:2px solid}
+#backdrop .f-link{background:#cfe2ff;border-color:#0d6efd}
+#backdrop .f-stealth{background:#ffe8a1;border-bottom-style:dashed!important;border-color:#997404}
+#backdrop .f-mention{background:#d1e7dd;border-color:#198754}
+#backdrop .f-tag{background:#e2d9f3;border-color:#6f42c1}
+#backdrop .f-auto{background:#e7f1ff;border-bottom-style:dotted!important;border-color:#0d6efd}
+</style>
+</head>
+<body class="bg-body-tertiary">
+<main class="container py-4" style="max-width:720px">
+<header class="mb-3">
+<h1 class="h4 mb-1">Bluesky text editor</h1>
+<p class="text-body-secondary small mb-0">Edits the text of one of your own posts. Each save keeps the previous version inside the post record.</p>
+</header>
+
+<section id="loginSection" class="card mb-3">
+<div class="card-body">
+<h2 class="h6 mb-3">Sign in</h2>
+<div class="mb-3"><label class="form-label small text-body-secondary" for="identifier">Handle or DID</label><input type="text" class="form-control" id="identifier" autocomplete="username" placeholder="you.bsky.social" spellcheck="false"></div>
+<div class="mb-3"><label class="form-label small text-body-secondary" for="password">App password</label><input type="password" class="form-control" id="password" autocomplete="current-password" placeholder="xxxx-xxxx-xxxx-xxxx"></div>
+<div class="mb-3"><label class="form-label small text-body-secondary" for="pds">PDS address (optional, found automatically if empty)</label><input type="text" class="form-control" id="pds" placeholder="https://bsky.social" spellcheck="false"></div>
+<div class="d-flex align-items-center gap-2"><button id="loginBtn" type="button" class="btn btn-primary">Sign in</button><span class="small text-success fw-semibold" id="sessionInfo"></span></div>
+</div>
+</section>
+
+<section id="loadSection" class="card mb-3" hidden>
+<div class="card-body">
+<h2 class="h6 mb-3">Load a post</h2>
+<div class="mb-3"><label class="form-label small text-body-secondary" for="postref">Post link or at:// address</label><input type="text" class="form-control" id="postref" placeholder="https://bsky.app/profile/you.bsky.social/post/3k..." spellcheck="false"></div>
+<button id="loadBtn" type="button" class="btn btn-primary">Load post</button>
+</div>
+</section>
+
+<section id="editSection" class="card mb-3" hidden>
+<div class="card-body">
+<h2 class="h6 mb-2">Edit text</h2>
+<p class="font-monospace small text-body-secondary text-break pre-wrap mb-3" id="postMeta"></p>
+<div class="mb-3"><label class="form-label small text-body-secondary" for="text">Post text</label><div class="position-relative"><div id="backdrop" class="form-control" aria-hidden="true"></div><textarea class="form-control" id="text" rows="6"></textarea></div><div id="linkBar" class="mt-2"></div></div>
+<div id="addBox" class="mb-3"><label class="form-label small text-body-secondary" for="addImages">Add images (10 at most)</label><input type="file" class="form-control" id="addImages" accept="image/jpeg,image/png,image/webp" multiple>
+<div class="input-group mt-2"><input type="url" class="form-control" id="imageUrl" placeholder="https://example.com/picture.jpg" aria-label="Image address" spellcheck="false"><button id="imageUrlBtn" type="button" class="btn btn-outline-primary">Add from address</button></div>
+<div class="form-text">You can also paste an image, or drag one onto this panel.</div></div>
+<div id="imageList" class="d-grid gap-2 mb-3"></div>
+<div id="cardBox" class="mb-3"></div>
+<div class="d-flex align-items-center gap-2"><button id="prepareBtn" type="button" class="btn btn-primary">Review changes</button><span class="ms-auto small text-body-secondary" id="counter"></span></div>
+<p class="small text-body-secondary mt-3 mb-0" id="kept"></p>
+</div>
+</section>
+
+<section id="reviewSection" class="card mb-3" hidden>
+<div class="card-body">
+<h2 class="h6 mb-3">Review</h2>
+<div class="row g-3">
+<div class="col-md-6"><div class="border rounded p-2 h-100"><h3 class="h6 small text-body-secondary">Before</h3><span class="pre-wrap text-break" id="oldText"></span></div></div>
+<div class="col-md-6"><div class="border rounded p-2 h-100"><h3 class="h6 small text-body-secondary">After</h3><span class="pre-wrap text-break" id="newText"></span></div></div>
+</div>
+<ul class="small mt-3 mb-2" id="facetList"></ul>
+<ul class="small mb-2 text-break" id="altList"></ul>
+<p class="small text-body-secondary mb-3" id="planInfo"></p>
+<div class="alert alert-warning small" id="historyNotice">The previous version stays readable in the post record by anyone. The post is deleted and recreated under the same address in one commit.</div>
+<div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="keepHistory" checked><label class="form-check-label small" for="keepHistory">Keep the version being replaced in the post's history</label></div>
+<div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="backup"><label class="form-check-label small" for="backup">Download a backup of the current record before saving</label></div>
+<div class="d-flex gap-2"><button id="saveBtn" type="button" class="btn btn-primary">Save: delete and recreate</button><button id="cancelBtn" type="button" class="btn btn-outline-primary">Cancel</button></div>
+</div>
+</section>
+
+<section class="card">
+<div class="card-body">
+<h2 class="h6 mb-3">Log</h2>
+<div id="log" class="font-monospace small overflow-auto d-grid gap-1" style="max-height:260px"></div>
+</div>
+</section>
+</main>
+
+<script>
+const HISTORY_KEY = 'history';
+const COLLECTION = 'app.bsky.feed.post';
+const MAX_GRAPHEMES = 300;
+const MAX_TEXT_BYTES = 3000;
+const MAX_RECORD_BYTES = 900000;
+const MAX_IMAGES = 10;
+const MAX_IMAGE_BYTES = 2000000;
+const MAX_THUMB_BYTES = 1000000;
+const PUBLIC_APPVIEWS = ['https://public.api.bsky.app', 'https://bsky.social'];
+
+const state = { session: null, loaded: null, plan: null };
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function graphemeCount(s) {
+  let n = 0;
+  for (const _ of segmenter.segment(s)) n++;
+  return n;
+}
+
+function byteLen(s) {
+  return enc.encode(s).length;
+}
+
+function log(message, kind) {
+  const line = document.createElement('div');
+  if (kind) line.className = kind === 'ok' ? 'text-success' : 'text-danger';
+  line.textContent = new Date().toLocaleTimeString() + '  ' + message;
+  $('log').appendChild(line);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+function canon(value) {
+  if (Array.isArray(value)) return '[' + value.map(canon).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canon(value[k])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+async function xrpc(base, nsid, opts = {}) {
+  const { method = 'GET', params, body, auth = true, retry = true } = opts;
+  const url = new URL(base.replace(/\/$/, '') + '/xrpc/' + nsid);
+  if (params) for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (auth && state.session) headers.Authorization = 'Bearer ' + state.session.accessJwt;
+  const res = await fetch(url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const raw = await res.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { message: raw }; }
+  if (!res.ok) {
+    if (auth && retry && data.error === 'ExpiredToken' && state.session) {
+      await refreshSession();
+      return xrpc(base, nsid, { ...opts, retry: false });
+    }
+    const err = new Error((data.error || res.status) + ': ' + (data.message || raw));
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+async function refreshSession() {
+  const s = state.session;
+  const res = await fetch(s.pds + '/xrpc/com.atproto.server.refreshSession', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + s.refreshJwt }
+  });
+  if (!res.ok) throw new Error('Session expired. Sign in again.');
+  const d = await res.json();
+  s.accessJwt = d.accessJwt;
+  s.refreshJwt = d.refreshJwt;
+  log('Session refreshed');
+}
+
+async function resolveHandle(handle) {
+  let lastError;
+  for (const base of PUBLIC_APPVIEWS) {
+    try {
+      const d = await xrpc(base, 'com.atproto.identity.resolveHandle', { params: { handle }, auth: false });
+      return d.did;
+    } catch (e) { lastError = e; }
+  }
+  throw new Error('Could not resolve handle ' + handle + ' (' + lastError.message + ')');
+}
+
+async function resolvePds(did) {
+  let url;
+  if (did.startsWith('did:plc:')) url = 'https://plc.directory/' + did;
+  else if (did.startsWith('did:web:')) url = 'https://' + decodeURIComponent(did.slice(8).split(':')[0]) + '/.well-known/did.json';
+  else throw new Error('Unsupported DID method: ' + did);
+  const res = await fetch(url);
+  if (!res.ok) throw new Error('Could not fetch DID document for ' + did);
+  const doc = await res.json();
+  const svc = (doc.service || []).find(s => s.id === '#atproto_pds' || s.type === 'AtprotoPersonalDataServer');
+  if (!svc) throw new Error('No PDS listed in the DID document');
+  return svc.serviceEndpoint.replace(/\/$/, '');
+}
+
+async function login() {
+  const identifier = $('identifier').value.trim().replace(/^@/, '');
+  const password = $('password').value;
+  if (!identifier || !password) throw new Error('Enter your handle and an app password.');
+  let pds = $('pds').value.trim().replace(/\/$/, '');
+  if (!pds) {
+    const did = identifier.startsWith('did:') ? identifier : await resolveHandle(identifier);
+    pds = await resolvePds(did);
+  }
+  log('Using PDS ' + pds);
+  const d = await xrpc(pds, 'com.atproto.server.createSession', {
+    method: 'POST',
+    body: { identifier, password },
+    auth: false
+  });
+  state.session = { pds, did: d.did, handle: d.handle, accessJwt: d.accessJwt, refreshJwt: d.refreshJwt };
+  $('password').value = '';
+  $('sessionInfo').textContent = 'Signed in as @' + d.handle;
+  $('loadSection').hidden = false;
+  log('Signed in as ' + d.handle + ' (' + d.did + ')', 'ok');
+}
+
+function parsePostRef(input) {
+  const value = input.trim();
+  let m = value.match(/^at:\/\/([^/]+)\/app\.bsky\.feed\.post\/([^/?#]+)/);
+  if (m) return { repo: m[1], rkey: m[2] };
+  m = value.match(/\/profile\/([^/]+)\/post\/([^/?#]+)/);
+  if (m) return { repo: decodeURIComponent(m[1]), rkey: m[2] };
+  m = value.match(/^[a-z0-9]{13}$/i);
+  if (m) return { repo: null, rkey: value };
+  return null;
+}
+
+async function loadPost() {
+  const ref = parsePostRef($('postref').value);
+  if (!ref) throw new Error('Could not read that post link.');
+  let repo = ref.repo || state.session.did;
+  if (!repo.startsWith('did:')) repo = await resolveHandle(repo.replace(/^@/, ''));
+  if (repo !== state.session.did) throw new Error('This post belongs to another account.');
+  const r = await xrpc(state.session.pds, 'com.atproto.repo.getRecord', {
+    params: { repo, collection: COLLECTION, rkey: ref.rkey }
+  });
+  const history = r.value[HISTORY_KEY];
+  if (history !== undefined && !Array.isArray(history)) throw new Error('The "' + HISTORY_KEY + '" field of this record is not a list. Aborting.');
+  await showPost(r, ref.rkey);
+  log('Loaded ' + r.uri, 'ok');
+}
+
+function getImages(value) {
+  let media = value.embed;
+  if (media && media.$type === 'app.bsky.embed.recordWithMedia') media = media.media;
+  if (media && media.$type === 'app.bsky.embed.images') return media.images;
+  if (media && media.$type === 'app.bsky.embed.gallery') return media.items;
+  return [];
+}
+
+async function showPost(r, rkey) {
+  const value = r.value;
+  const text = value.text || '';
+  const bytes = enc.encode(text);
+  const at = n => dec.decode(bytes.slice(0, n)).length;
+  const facets = (value.facets || []).map(f => ({ start: at(f.index.byteStart), end: at(f.index.byteEnd), source: JSON.parse(JSON.stringify(f)) }));
+  state.loaded = { uri: r.uri, cid: r.cid, rkey, raw: JSON.stringify(value), text, facets, dismissed: new Set() };
+  state.loaded.images = getImages(value).map((item, i) => ({ origin: i, item: JSON.parse(JSON.stringify(item)), alt: item.alt || '', aspectRatio: item.aspectRatio, url: null, blob: null }));
+  state.plan = null;
+  $('reviewSection').hidden = true;
+  $('text').value = text;
+  $('keepHistory').checked = true;
+  $('postMeta').textContent = r.uri + '\n' + r.cid;
+  const history = value[HISTORY_KEY];
+  $('kept').textContent = 'Quote, createdAt and other fields are left unchanged. Saved versions so far: ' + (history ? history.length : 0) + '.';
+  $('editSection').hidden = false;
+  updateCounter();
+  renderLinks();
+  const media = mediaOf(value.embed);
+  const ext = media && media.$type === 'app.bsky.embed.external' ? media.external : null;
+  state.loaded.card = ext ? { uri: ext.uri, title: ext.title, description: ext.description, thumb: ext.thumb, blob: null, url: null } : null;
+  renderImages();
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function invalidate() {
+  state.plan = null;
+  $('reviewSection').hidden = true;
+}
+
+function mediaOf(embed) {
+  if (!embed || embed.$type === 'app.bsky.embed.record') return null;
+  return embed.$type === 'app.bsky.embed.recordWithMedia' ? embed.media : embed;
+}
+
+function canHoldImages(embed) {
+  const media = mediaOf(embed);
+  if (media && !['app.bsky.embed.images', 'app.bsky.embed.gallery', 'app.bsky.embed.external'].includes(media.$type)) return false;
+  return !(state.loaded && state.loaded.card);
+}
+
+function renderImages() {
+  const L = state.loaded;
+  $('addBox').hidden = !canHoldImages(JSON.parse(L.raw).embed);
+  $('imageList').replaceChildren(...L.images.map((entry, i) => {
+    const row = el('div', 'd-flex gap-2 align-items-start');
+    const img = el('img', 'rounded border');
+    img.alt = '';
+    img.style.cssText = 'width:80px;height:80px;object-fit:cover';
+    showThumbnail(L, entry, img);
+    const area = el('textarea', 'form-control');
+    area.rows = 3;
+    area.value = entry.alt;
+    area.placeholder = 'Alt text for image ' + (i + 1);
+    area.setAttribute('aria-label', area.placeholder);
+    area.addEventListener('input', () => { entry.alt = area.value; invalidate(); });
+    const buttons = el('div', 'btn-group-vertical btn-group-sm');
+    const button = (label, name, off, action) => {
+      const b = el('button', 'btn btn-outline-secondary', label);
+      b.type = 'button';
+      b.disabled = off;
+      b.setAttribute('aria-label', name + ' image ' + (i + 1));
+      b.addEventListener('click', () => { action(); renderImages(); invalidate(); });
+      buttons.appendChild(b);
+    };
+    button('\u2191', 'Move up', i === 0, () => L.images.splice(i - 1, 0, ...L.images.splice(i, 1)));
+    button('\u2193', 'Move down', i === L.images.length - 1, () => L.images.splice(i + 1, 0, ...L.images.splice(i, 1)));
+    button('\u2715', 'Remove', false, () => L.images.splice(i, 1));
+    row.append(img, area, buttons);
+    return row;
+  }));
+  renderCard();
+}
+
+function renderCard() {
+  const L = state.loaded;
+  const box = $('cardBox');
+  box.replaceChildren();
+  const card = L.card;
+  const media = mediaOf(JSON.parse(L.raw).embed);
+  if (!card) {
+    if (L.images.length || (media && !['app.bsky.embed.images', 'app.bsky.embed.gallery', 'app.bsky.embed.external'].includes(media.$type))) return;
+    const add = el('button', 'btn btn-outline-primary btn-sm', 'Add link card');
+    add.type = 'button';
+    add.addEventListener('click', () => { L.card = { uri: '', title: '', description: '', blob: null, url: null }; renderImages(); invalidate(); });
+    box.appendChild(add);
+    return;
+  }
+  const wrap = el('div', 'border rounded p-2 d-grid gap-2');
+  wrap.appendChild(el('div', 'small text-body-secondary', 'Link card'));
+  const field = (key, label, tag) => {
+    const input = el(tag, 'form-control form-control-sm');
+    input.value = card[key] || '';
+    input.placeholder = label;
+    input.setAttribute('aria-label', label);
+    input.addEventListener('input', () => { card[key] = input.value; invalidate(); });
+    wrap.appendChild(input);
+  };
+  field('uri', 'Card address', 'input');
+  field('title', 'Title', 'input');
+  field('description', 'Description', 'textarea');
+  const img = el('img', 'rounded border');
+  img.alt = '';
+  img.style.cssText = 'max-width:240px';
+  img.hidden = !(card.blob || card.thumb);
+  wrap.appendChild(img);
+  if (card.url) img.src = card.url;
+  else if (card.thumb) {
+    fetch(state.session.pds + '/xrpc/com.atproto.sync.getBlob?did=' + encodeURIComponent(state.session.did) + '&cid=' + card.thumb.ref.$link)
+      .then(res => res.ok ? res.blob() : Promise.reject(res.status))
+      .then(blob => { card.url = URL.createObjectURL(blob); img.src = card.url; })
+      .catch(() => log('Could not load the card thumbnail', 'err'));
+  }
+  const file = el('input', 'form-control form-control-sm');
+  file.type = 'file';
+  file.accept = 'image/jpeg,image/png,image/webp';
+  file.setAttribute('aria-label', 'Thumbnail file');
+  file.addEventListener('change', () => { if (file.files[0]) report(setThumbnail(card, file.files[0])); });
+  wrap.appendChild(file);
+  const buttons = el('div', 'd-flex flex-wrap gap-2');
+  const button = (label, action) => {
+    const b = el('button', 'btn btn-outline-secondary btn-sm', label);
+    b.type = 'button';
+    b.addEventListener('click', () => report(Promise.resolve().then(action)));
+    buttons.appendChild(b);
+  };
+  button('Fill from address', () => fillCard(card));
+  button('Remove thumbnail', () => { card.thumb = null; card.blob = null; card.url = null; renderImages(); invalidate(); });
+  button('Remove card', () => { L.card = null; renderImages(); invalidate(); });
+  wrap.appendChild(buttons);
+  box.appendChild(wrap);
+}
+
+async function setThumbnail(card, file) {
+  const { blob } = await prepareImage(file, MAX_THUMB_BYTES, 1200);
+  if (state.loaded.card !== card) return;
+  card.blob = blob;
+  card.url = URL.createObjectURL(blob);
+  renderImages();
+  invalidate();
+}
+
+async function fillCard(card) {
+  const uri = checkUrl(card.uri);
+  let data;
+  try {
+    const res = await fetch('https://cardyb.bsky.app/v1/extract?url=' + encodeURIComponent(uri));
+    data = await res.json();
+  } catch {
+    throw new Error('Could not read the page details. Fill the fields by hand.');
+  }
+  if (data.error) throw new Error('Card service: ' + data.error);
+  if (state.loaded.card !== card) return;
+  Object.assign(card, { uri, title: data.title || '', description: data.description || '', thumb: null, blob: null, url: null });
+  renderImages();
+  invalidate();
+  if (data.image) await setThumbnail(card, await fetchImage(data.image));
+}
+
+function applyCard(next, prev) {
+  const card = state.loaded.card;
+  const oldMedia = mediaOf(prev.embed);
+  const old = oldMedia && oldMedia.$type === 'app.bsky.embed.external' ? oldMedia.external : null;
+  const current = next.embed;
+  const media = mediaOf(current);
+  const stillExternal = media && media.$type === 'app.bsky.embed.external';
+  if (!card) {
+    if (!old) return { changes: [], pending: [] };
+    if (stillExternal) {
+      if (current.$type === 'app.bsky.embed.recordWithMedia') next.embed = { $type: 'app.bsky.embed.record', ...current.record };
+      else delete next.embed;
+    }
+    return { changes: ['Link card removed'], pending: [] };
+  }
+  const ext = { ...old, uri: checkUrl(card.uri), title: card.title || '', description: card.description || '' };
+  const pending = [];
+  if (card.blob) {
+    ext.thumb = { $type: 'blob', ref: { $link: 'pending' }, mimeType: card.blob.type, size: card.blob.size };
+    pending.push({ target: ext, key: 'thumb', blob: card.blob });
+  } else if (card.thumb) ext.thumb = card.thumb;
+  else delete ext.thumb;
+  if (old && !card.blob && canon(ext) === canon(old)) return { changes: [], pending };
+  const external = { ...(stillExternal ? media : {}), $type: 'app.bsky.embed.external', external: ext };
+  if (current && current.$type === 'app.bsky.embed.record') next.embed = { $type: 'app.bsky.embed.recordWithMedia', record: current, media: external };
+  else if (current && current.$type === 'app.bsky.embed.recordWithMedia') next.embed = { ...current, media: external };
+  else next.embed = external;
+  return { changes: [(old ? 'Link card changed: ' : 'Link card added: ') + ext.uri + ', title "' + ext.title + '", ' + (card.blob ? 'new thumbnail' : ext.thumb ? 'thumbnail kept' : 'no thumbnail')], pending };
+}
+
+function showThumbnail(loaded, entry, img) {
+  if (entry.url) { img.src = entry.url; return; }
+  if (!entry.pending) {
+    const url = state.session.pds + '/xrpc/com.atproto.sync.getBlob?did=' + encodeURIComponent(state.session.did) + '&cid=' + entry.item.image.ref.$link;
+    entry.pending = fetch(url).then(res => res.ok ? res.blob() : Promise.reject(res.status)).then(async blob => {
+      if (!entry.aspectRatio) {
+        const bitmap = await createImageBitmap(blob);
+        entry.aspectRatio = { width: bitmap.width, height: bitmap.height };
+      }
+      entry.url = URL.createObjectURL(blob);
+    });
+  }
+  entry.pending.then(() => { img.src = entry.url; }).catch(() => log('Could not load a thumbnail', 'err'));
+}
+
+async function prepareImage(file, limit = MAX_IMAGE_BYTES, side = 4000) {
+  const bitmap = await createImageBitmap(file);
+  let scale = Math.min(1, side / Math.max(bitmap.width, bitmap.height));
+  while (true) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.92, 0.85, 0.75, 0.65]) {
+      const blob = await new Promise(done => canvas.toBlob(done, 'image/jpeg', quality));
+      if (blob.size <= limit) return { blob, aspectRatio: { width: canvas.width, height: canvas.height } };
+    }
+    scale *= 0.85;
+  }
+}
+
+async function addFiles(files) {
+  const L = state.loaded;
+  if (!L || !files.length) return;
+  if (!canHoldImages(JSON.parse(L.raw).embed)) throw new Error('This post already has a video or link card, so it cannot take images.');
+  for (const file of files) {
+    if (L.images.length >= MAX_IMAGES) throw new Error('A post can hold ' + MAX_IMAGES + ' images at most.');
+    if (!/^image\/(jpeg|png|webp|gif|avif)$/.test(file.type)) throw new Error('Unsupported file type: ' + (file.type || 'unknown'));
+    const { blob, aspectRatio } = await prepareImage(file);
+    if (state.loaded !== L) return;
+    if (L.images.length >= MAX_IMAGES) throw new Error('A post can hold ' + MAX_IMAGES + ' images at most.');
+    L.images.push({ origin: null, item: {}, alt: '', aspectRatio, blob, url: URL.createObjectURL(blob) });
+    log('Added ' + (file.name || 'image') + ' (' + blob.size + ' bytes after re-encoding)');
+    renderImages();
+    invalidate();
+  }
+}
+
+async function fetchImage(address) {
+  let url = new URL(address.trim());
+  const cdn = url.hostname === 'cdn.bsky.app' && decodeURIComponent(url.pathname).match(/^\/img\/[^/]+\/plain\/(did:[^/]+)\/([a-z0-9]+)/i);
+  if (cdn) {
+    const pds = await resolvePds(cdn[1]);
+    url = new URL(pds + '/xrpc/com.atproto.sync.getBlob?did=' + encodeURIComponent(cdn[1]) + '&cid=' + cdn[2]);
+  }
+  if (!['http:', 'https:', 'data:'].includes(url.protocol)) throw new Error('Only web addresses are supported.');
+  let res;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error('The site does not allow this page to download the image. Save it or copy it, then add the file or paste it.');
+  }
+  if (!res.ok) throw new Error('Download failed: ' + res.status);
+  const blob = await res.blob();
+  return new File([blob], cdn ? cdn[2] : url.pathname.split('/').pop() || 'image', { type: blob.type });
+}
+
+async function addFromUrl(address) {
+  if (!address.trim()) throw new Error('Enter an image address.');
+  await addFiles([await fetchImage(address)]);
+}
+
+function imageFiles(transfer) {
+  return [...transfer.files].filter(f => f.type.startsWith('image/'));
+}
+
+function report(promise) {
+  promise.catch(e => log(e.message, 'err'));
+}
+
+function onPaste(e) {
+  if (!state.loaded) return;
+  const files = imageFiles(e.clipboardData);
+  if (!files.length) return;
+  e.preventDefault();
+  report(addFiles(files));
+}
+
+function onDrop(e) {
+  const types = e.dataTransfer.types;
+  if (!types.includes('Files') && (!types.includes('text/uri-list') || e.target.matches('input, textarea'))) return;
+  e.preventDefault();
+  const files = imageFiles(e.dataTransfer);
+  if (files.length) return report(addFiles(files));
+  const address = e.dataTransfer.getData('text/uri-list').split('\n').find(line => line && !line.startsWith('#'));
+  if (address) report(addFromUrl(address));
+}
+
+async function uploadBlob(blob, retry = true) {
+  const res = await fetch(state.session.pds + '/xrpc/com.atproto.repo.uploadBlob', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + state.session.accessJwt, 'Content-Type': blob.type },
+    body: blob
+  });
+  const data = await res.json();
+  if (res.ok) return data.blob;
+  if (retry && data.error === 'ExpiredToken') {
+    await refreshSession();
+    return uploadBlob(blob, false);
+  }
+  throw new Error('Upload failed: ' + (data.message || data.error || res.status));
+}
+
+function applyImages(next, prev) {
+  const L = state.loaded;
+  const before = getImages(prev);
+  const changes = [];
+  const pending = [];
+  const structural = L.images.length !== before.length || L.images.some((e, i) => e.origin !== i);
+  if (!structural) {
+    getImages(next).forEach((item, i) => {
+      const alt = L.images[i].alt;
+      if (alt === (item.alt || '')) return;
+      changes.push('Image ' + (i + 1) + ' alt: "' + (item.alt || '') + '" \u2192 "' + alt + '"');
+      item.alt = alt;
+    });
+    return { changes, pending };
+  }
+  const embed = next.embed;
+  const withMedia = embed && embed.$type === 'app.bsky.embed.recordWithMedia';
+  const quote = withMedia ? { $type: 'app.bsky.embed.record', ...embed.record } : (embed && embed.$type === 'app.bsky.embed.record' ? embed : null);
+  const oldMedia = withMedia ? embed.media : (quote ? null : embed);
+  const type = L.images.length > 4 ? 'app.bsky.embed.gallery' : 'app.bsky.embed.images';
+  const gallery = type === 'app.bsky.embed.gallery';
+  const items = L.images.map((entry, i) => {
+    const item = { ...entry.item, alt: entry.alt };
+    delete item.$type;
+    if (gallery) item.$type = type + '#image';
+    if (entry.aspectRatio) item.aspectRatio = entry.aspectRatio;
+    else if (gallery) throw new Error('Image ' + (i + 1) + ' is still loading. Try again.');
+    if (entry.blob) {
+      item.image = { $type: 'blob', ref: { $link: 'pending' }, mimeType: entry.blob.type, size: entry.blob.size };
+      pending.push({ target: item, blob: entry.blob });
+    }
+    const from = entry.origin === null ? 'new' : 'was image ' + (entry.origin + 1);
+    changes.push('Image ' + (i + 1) + ': ' + from + ', alt "' + entry.alt + '"');
+    return item;
+  });
+  before.forEach((_, i) => {
+    if (!L.images.some(e => e.origin === i)) changes.push('Removed image ' + (i + 1));
+  });
+  changes.push('Image count: ' + before.length + ' \u2192 ' + items.length);
+  if (!items.length) {
+    if (quote) next.embed = quote; else delete next.embed;
+    return { changes, pending };
+  }
+  const media = { ...(oldMedia && oldMedia.$type === type ? oldMedia : {}), $type: type, [gallery ? 'items' : 'images']: items };
+  next.embed = quote ? { ...(withMedia ? embed : {}), $type: 'app.bsky.embed.recordWithMedia', record: quote, media } : media;
+  return { changes, pending };
+}
+
+function checkUrl(input) {
+  let value = input.trim();
+  if (!value) throw new Error('Enter an address.');
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(value)) value = 'https://' + value;
+  const url = new URL(value);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('Only http and https links are supported.');
+  return value;
+}
+
+function isStealth(label, uri) {
+  return !uri.includes(label.replace(/(\.\.\.|\u2026)$/, ''));
+}
+
+function renderLinks() {
+  paint();
+  renderBar();
+}
+
+function paint() {
+  const L = state.loaded;
+  const text = L.text;
+  const spans = L.facets.map(f => {
+    const feature = f.source.features[0];
+    const kind = feature.$type.split('#')[1];
+    return { start: f.start, end: f.end, cls: kind === 'link' && isStealth(text.slice(f.start, f.end), feature.uri) ? 'stealth' : kind };
+  });
+  for (const m of text.matchAll(/(^|[\s(])(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]']|@[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.[a-zA-Z]+|#[^\s\d][^\s]*)/g)) {
+    const start = m.index + m[1].length;
+    const end = start + m[2].length;
+    if (!L.dismissed.has(m[2]) && !spans.some(x => start < x.end && end > x.start)) spans.push({ start, end, cls: 'auto' });
+  }
+  spans.sort((a, b) => a.start - b.start);
+  const nodes = [];
+  let pos = 0;
+  for (const x of spans) {
+    nodes.push(document.createTextNode(text.slice(pos, x.start)), el('mark', 'f-' + x.cls, text.slice(x.start, x.end)));
+    pos = x.end;
+  }
+  nodes.push(document.createTextNode(text.slice(pos) + '\u200b'));
+  $('backdrop').replaceChildren(...nodes);
+  $('backdrop').scrollTop = $('text').scrollTop;
+}
+
+function facetAtSelection() {
+  const start = $('text').selectionStart;
+  const end = $('text').selectionEnd;
+  return state.loaded.facets.find(f => start === end ? start > f.start && start < f.end : start < f.end && end > f.start);
+}
+
+function renderBar() {
+  const L = state.loaded;
+  if (!L) return;
+  const bar = $('linkBar');
+  const start = $('text').selectionStart;
+  const end = $('text').selectionEnd;
+  const f = facetAtSelection();
+  bar.replaceChildren();
+  if (!f && start === end) {
+    bar.appendChild(el('div', 'form-text', 'Select words and press Ctrl+K to link them. Click inside a link to edit it.'));
+    return;
+  }
+  const group = el('div', 'input-group input-group-sm');
+  const feature = f ? f.source.features[0] : null;
+  const kind = f ? feature.$type.split('#')[1] : 'link';
+  const piece = f ? L.text.slice(f.start, f.end) : L.text.slice(start, end);
+  group.appendChild(el('span', 'input-group-text d-inline-block text-truncate mw-100', (f ? kind : 'new link') + ': ' + piece));
+  const input = el('input', 'form-control');
+  input.id = 'linkUrl';
+  input.placeholder = 'https://example.com';
+  input.spellcheck = false;
+  input.value = f ? feature.uri || feature.did || feature.tag || '' : '';
+  input.readOnly = kind !== 'link';
+  input.setAttribute('aria-label', 'Link address');
+  group.appendChild(input);
+  const apply = () => {
+    try {
+      if (f) { feature.uri = checkUrl(input.value); invalidate(); renderLinks(); }
+      else addLink(start, end, input.value);
+    } catch (e) { log(e.message, 'err'); }
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && kind === 'link') { apply(); $('text').focus(); } });
+  const button = (label, style, action) => {
+    const b = el('button', 'btn ' + style, label);
+    b.type = 'button';
+    b.addEventListener('click', action);
+    group.appendChild(b);
+  };
+  if (kind === 'link') button(f ? 'Update' : 'Add link', 'btn-outline-primary', apply);
+  if (f) button('Remove', 'btn-outline-danger', () => {
+    L.facets.splice(L.facets.indexOf(f), 1);
+    L.dismissed.add(piece);
+    invalidate();
+    renderLinks();
+  });
+  bar.appendChild(group);
+}
+
+function addLink(start, end, address) {
+  const L = state.loaded;
+  if (L.facets.some(f => start < f.end && end > f.start)) throw new Error('The selection overlaps an existing link, mention or tag. Remove it first.');
+  const uri = checkUrl(address);
+  L.facets.push({ start, end, source: { features: [{ $type: 'app.bsky.richtext.facet#link', uri }] } });
+  L.facets.sort((a, b) => a.start - b.start);
+  L.dismissed.delete(L.text.slice(start, end));
+  invalidate();
+  renderLinks();
+}
+
+function shiftFacets(oldText, newText, facets) {
+  const max = Math.min(oldText.length, newText.length);
+  let p = 0;
+  while (p < max && oldText[p] === newText[p]) p++;
+  let q = 0;
+  while (q < max - p && oldText[oldText.length - 1 - q] === newText[newText.length - 1 - q]) q++;
+  const oldEnd = oldText.length - q;
+  const delta = newText.length - oldText.length;
+  return facets.filter(f => {
+    if (f.end <= p) return true;
+    if (f.start >= oldEnd) { f.start += delta; f.end += delta; return true; }
+    if (f.start > p || f.end < oldEnd) return false;
+    const feature = f.source.features[0];
+    if (!feature.uri) return false;
+    const label = oldText.slice(f.start, f.end).replace(/(\.\.\.|\u2026)$/, '');
+    if (feature.uri.includes(label)) return false;
+    f.end += delta;
+    return f.end > f.start;
+  });
+}
+
+function onTextInput(event) {
+  updateCounter();
+  invalidate();
+  const L = state.loaded;
+  const newText = $('text').value;
+  if (!L.snapshots) L.snapshots = new Map();
+  L.snapshots.set(L.text, structuredClone(L.facets));
+  const saved = event.inputType && event.inputType.startsWith('history') && L.snapshots.get(newText);
+  const before = L.facets.length;
+  L.facets = saved ? structuredClone(saved) : shiftFacets(L.text, newText, L.facets);
+  L.text = newText;
+  if (!saved && L.facets.length < before) log('A link, mention or tag was dropped because its text changed');
+  renderLinks();
+}
+
+function updateCounter() {
+  const t = $('text').value;
+  const g = graphemeCount(t);
+  const b = byteLen(t);
+  const over = g > MAX_GRAPHEMES || b > MAX_TEXT_BYTES;
+  $('counter').textContent = g + ' / ' + MAX_GRAPHEMES + ' characters, ' + b + ' bytes';
+  $('counter').classList.toggle('text-danger', over);
+  $('counter').classList.toggle('fw-semibold', over);
+  $('counter').classList.toggle('text-body-secondary', !over);
+}
+
+function byteRange(text, start, end) {
+  const s = byteLen(text.slice(0, start));
+  return { byteStart: s, byteEnd: s + byteLen(text.slice(start, end)) };
+}
+
+function overlaps(used, start, end) {
+  return used.some(u => start < u[1] && end > u[0]);
+}
+
+async function detectFacets(text, facets, used) {
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
+    let uri = m[0].replace(/[.,;:!?)\]'"]+$/, '');
+    if (!uri) continue;
+    const start = m.index;
+    const end = start + uri.length;
+    if (overlaps(used, start, end)) continue;
+    used.push([start, end]);
+    facets.push({ index: byteRange(text, start, end), features: [{ $type: 'app.bsky.richtext.facet#link', uri }] });
+  }
+  const handlePattern = /(^|\s|\()@([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+)/g;
+  for (const m of text.matchAll(handlePattern)) {
+    const start = m.index + m[1].length;
+    const end = start + 1 + m[2].length;
+    if (overlaps(used, start, end)) continue;
+    try {
+      const did = await resolveHandle(m[2]);
+      used.push([start, end]);
+      facets.push({ index: byteRange(text, start, end), features: [{ $type: 'app.bsky.richtext.facet#mention', did }] });
+    } catch {
+      log('Mention @' + m[2] + ' could not be resolved and stays plain text');
+    }
+  }
+  for (const m of text.matchAll(/(^|\s)[#\uFF03]([^\s\d][^\s]*)/gu)) {
+    const tag = m[2].replace(/[.,;:!?)\]'"]+$/, '');
+    if (!tag || graphemeCount(tag) > 64) continue;
+    const start = m.index + m[1].length;
+    const end = start + 1 + tag.length;
+    if (overlaps(used, start, end)) continue;
+    used.push([start, end]);
+    facets.push({ index: byteRange(text, start, end), features: [{ $type: 'app.bsky.richtext.facet#tag', tag }] });
+  }
+}
+
+function facetLabel(text, f) {
+  const bytes = enc.encode(text);
+  const piece = dec.decode(bytes.slice(f.index.byteStart, f.index.byteEnd));
+  const feat = f.features[0];
+  const kind = feat.$type.split('#')[1];
+  const target = feat.uri || feat.did || feat.tag || '';
+  return kind + ': ' + piece + (kind === 'link' && target !== piece ? ' -> ' + target : '');
+}
+
+function describeHistory() {
+  const P = state.plan;
+  if (!P) return;
+  const keep = $('keepHistory').checked;
+  $('planInfo').textContent = 'Saved versions after this edit: ' + (P.historyBefore + (keep ? 1 : 0)) + '.';
+  $('historyNotice').textContent = keep ? 'The previous version stays readable in the post record by anyone. The post is deleted and recreated under the same address in one commit.' : 'The version being replaced will not be kept, and files only it used may be deleted for good. Older history stays.';
+}
+
+async function prepare() {
+  const L = state.loaded;
+  if (!L) throw new Error('Load a post first.');
+  const newText = $('text').value;
+  const prev = JSON.parse(L.raw);
+  if (graphemeCount(newText) > MAX_GRAPHEMES) throw new Error('The text is over ' + MAX_GRAPHEMES + ' characters.');
+  if (byteLen(newText) > MAX_TEXT_BYTES) throw new Error('The text is over ' + MAX_TEXT_BYTES + ' bytes.');
+
+  const snapshot = JSON.parse(L.raw);
+  const prevHistory = Array.isArray(snapshot[HISTORY_KEY]) ? snapshot[HISTORY_KEY] : [];
+  delete snapshot[HISTORY_KEY];
+
+  const found = [];
+  if (newText !== (prev.text || '')) await detectFacets(newText, found, L.facets.map(f => [f.start, f.end]));
+  const bytes = enc.encode(newText);
+  const detected = found.filter(f => !L.dismissed.has(dec.decode(bytes.slice(f.index.byteStart, f.index.byteEnd))));
+  const kept = L.facets.map(f => ({ ...f.source, index: { ...f.source.index, ...byteRange(newText, f.start, f.end) } }));
+  const facets = [...kept, ...detected].sort((a, b) => a.index.byteStart - b.index.byteStart);
+
+  const next = JSON.parse(L.raw);
+  if (newText !== (prev.text || '')) next.text = newText;
+  if (facets.length) next.facets = facets; else if ('facets' in prev) next.facets = [];
+
+  const images = applyImages(next, prev);
+  const link = applyCard(next, prev);
+  const changes = [...images.changes, ...link.changes];
+  const pending = [...images.pending, ...link.pending];
+  if (!newText.trim() && !next.embed) throw new Error('A post needs text or an embed.');
+
+  const { [HISTORY_KEY]: unused, ...nextBody } = next;
+  if (canon(nextBody) === canon(snapshot)) throw new Error('Nothing has changed.');
+  next[HISTORY_KEY] = [...prevHistory, { editedAt: new Date().toISOString(), record: snapshot }];
+
+  const size = byteLen(JSON.stringify(next));
+  if (size > MAX_RECORD_BYTES) throw new Error('The record would be ' + size + ' bytes, too close to the size limit. Aborting.');
+
+  state.plan = { next, snapshot, historyBefore: prevHistory.length, size, pending };
+
+  $('oldText').textContent = prev.text || '';
+  $('newText').textContent = newText;
+  $('facetList').replaceChildren(...facets.map(f => el('li', '', facetLabel(newText, f))));
+  $('altList').replaceChildren(...changes.map(line => el('li', '', line)));
+  describeHistory();
+  $('reviewSection').hidden = false;
+  $('reviewSection').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  log('Review ready: record ' + size + ' bytes');
+}
+
+function downloadBackup() {
+  const L = state.loaded;
+  const body = JSON.stringify({ uri: L.uri, cid: L.cid, value: JSON.parse(L.raw) }, null, 2);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([body], { type: 'application/json' }));
+  a.download = 'backup-' + L.rkey + '-' + Date.now() + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  log('Backup downloaded');
+}
+
+async function save() {
+  const L = state.loaded;
+  const P = state.plan;
+  if (!L || !P) throw new Error('Review the changes first.');
+  const S = state.session;
+
+  if ($('backup').checked) downloadBackup();
+
+  const current = await xrpc(S.pds, 'com.atproto.repo.getRecord', {
+    params: { repo: S.did, collection: COLLECTION, rkey: L.rkey }
+  });
+  if (current.cid !== L.cid) throw new Error('The post changed since it was loaded. Load it again.');
+
+  for (const p of P.pending) p.target[p.key || 'image'] = await uploadBlob(p.blob);
+
+  const head = await xrpc(S.pds, 'com.atproto.sync.getLatestCommit', { params: { did: S.did }, auth: false });
+
+  const keep = $('keepHistory').checked;
+  const record = { ...P.next };
+  if (!keep) {
+    if (P.historyBefore) record[HISTORY_KEY] = P.next[HISTORY_KEY].slice(0, -1);
+    else delete record[HISTORY_KEY];
+  }
+
+  log('Writing: delete and create ' + L.rkey + ' in one commit' + (keep ? '' : ', without saving the replaced version'));
+  await xrpc(S.pds, 'com.atproto.repo.applyWrites', {
+    method: 'POST',
+    body: {
+      repo: S.did,
+      swapCommit: head.cid,
+      writes: [
+        { $type: 'com.atproto.repo.applyWrites#delete', collection: COLLECTION, rkey: L.rkey },
+        { $type: 'com.atproto.repo.applyWrites#create', collection: COLLECTION, rkey: L.rkey, value: record }
+      ]
+    }
+  });
+
+  const after = await xrpc(S.pds, 'com.atproto.repo.getRecord', {
+    params: { repo: S.did, collection: COLLECTION, rkey: L.rkey }
+  });
+  const hist = after.value[HISTORY_KEY];
+  const checks = [
+    ['same address', after.uri === L.uri],
+    ['new record stored', canon({ ...after.value, [HISTORY_KEY]: null }) === canon({ ...record, [HISTORY_KEY]: null })],
+    ['history as expected', canon(hist || []) === canon(record[HISTORY_KEY] || [])]
+  ];
+  for (const [name, ok] of checks) log('Check: ' + name + ': ' + (ok ? 'ok' : 'FAILED'), ok ? 'ok' : 'err');
+  if (!checks.every(c => c[1])) throw new Error('Read-back check failed. Use the backup file to restore.');
+
+  log('Saved. New CID ' + after.cid, 'ok');
+  await showPost(after, L.rkey);
+}
+
+function wire(id, fn) {
+  $(id).addEventListener('click', async () => {
+    const btn = $(id);
+    btn.disabled = true;
+    try { await fn(); } catch (e) { log(e.message, 'err'); }
+    btn.disabled = false;
+  });
+}
+
+wire('loginBtn', login);
+wire('loadBtn', loadPost);
+wire('prepareBtn', prepare);
+wire('saveBtn', save);
+for (const type of ['select', 'keyup', 'click']) $('text').addEventListener(type, renderBar);
+$('text').addEventListener('scroll', () => { $('backdrop').scrollTop = $('text').scrollTop; });
+$('text').addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
+  e.preventDefault();
+  renderBar();
+  const input = $('linkUrl');
+  if (input) input.focus();
+});
+$('addImages').addEventListener('change', () => {
+  const files = [...$('addImages').files];
+  $('addImages').value = '';
+  report(addFiles(files));
+});
+wire('imageUrlBtn', async () => {
+  await addFromUrl($('imageUrl').value);
+  $('imageUrl').value = '';
+});
+document.addEventListener('paste', onPaste);
+for (const type of ['dragover', 'drop']) {
+  window.addEventListener(type, e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+}
+$('editSection').addEventListener('dragover', e => { if (e.dataTransfer.types.includes('text/uri-list') && !e.target.matches('input, textarea')) e.preventDefault(); });
+$('editSection').addEventListener('drop', onDrop);
+$('keepHistory').addEventListener('change', describeHistory);
+$('cancelBtn').addEventListener('click', () => { state.plan = null; $('reviewSection').hidden = true; });
+$('text').addEventListener('input', onTextInput);
+$('postref').addEventListener('keydown', e => { if (e.key === 'Enter') $('loadBtn').click(); });
+$('password').addEventListener('keydown', e => { if (e.key === 'Enter') $('loginBtn').click(); });
+</script>
+</body>
+</html>
